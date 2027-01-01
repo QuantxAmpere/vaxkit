@@ -72,10 +72,11 @@ fn send(self: *Graphic, gpa: Allocator, vx: *vaxis.Vaxis, tty: *std.Io.Writer, i
     const canvas = &self.canvas;
     const options: vaxis.Vaxis.TransmitOptions = .{ .format = .rgba, .width = canvas.width, .height = canvas.height, .id = id, .batch = true };
     if (!self.remote) {
-        // The terminal deletes the file after reading it.
+        // The terminal deletes the file after reading it, unless the program runs as another user.
         var buffer: [64]u8 = undefined;
         self.sent +%= 1;
-        const path = try std.fmt.bufPrint(&buffer, "/dev/shm/{s}{d}-{x}-{d}", .{ prefix, std.os.linux.getpid(), id, self.sent });
+        if (self.sent > kept) std.Io.Dir.cwd().deleteFile(vx.io, sharedPath(&buffer, id, self.sent - kept)) catch {};
+        const path = sharedPath(&buffer, id, self.sent);
         if (std.Io.Dir.cwd().writeFile(vx.io, .{ .sub_path = path, .data = canvas.bytes() })) {
             const name = path["/dev/shm".len..];
             _ = try vx.transmit(gpa, tty, .{ .shared_memory = .{ .path = name } }, options);
@@ -88,6 +89,12 @@ fn send(self: *Graphic, gpa: Allocator, vx: *vaxis.Vaxis, tty: *std.Io.Writer, i
 }
 
 const prefix = "vaxkit-";
+/// How many pictures the terminal may be behind.
+const kept = 4;
+
+fn sharedPath(buffer: *[64]u8, id: u32, number: u32) []const u8 {
+    return std.fmt.bufPrint(buffer, "/dev/shm/{s}{d}-{x}-{d}", .{ prefix, std.os.linux.getpid(), id, number }) catch unreachable;
+}
 
 /// Deletes pictures that the terminal never read, e.g. because it was closed. Call it once before
 /// the program ends.
